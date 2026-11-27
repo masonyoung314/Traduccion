@@ -72,6 +72,7 @@ export function getFirebaseInstance(): {
       cachedApp = getApps().length ? getApp() : initializeApp(config);
       cachedAuth = getAuth(cachedApp);
       cachedGoogleProvider = new GoogleAuthProvider();
+      cachedGoogleProvider.setCustomParameters({ prompt: "select_account" });
     }
     return {
       app: cachedApp,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Folder,
   FileText,
@@ -15,6 +15,8 @@ import {
   Sparkles,
   ChevronRight,
   FolderPlus,
+  FolderInput,
+  Check,
 } from "lucide-react";
 import { DocumentItem, FolderItem } from "@/types";
 import { getLanguageName } from "@/lib/constants/languages";
@@ -27,8 +29,85 @@ interface FileExplorerProps {
   onOpenDocument: (doc: DocumentItem) => void;
   onDeleteDocument: (docId: string) => void;
   onToggleFavorite: (docId: string) => void;
+  onMoveDocument: (docId: string, folderId: string | null) => void;
   onCreateFolder: (name: string, color?: string) => void;
   onOpenNewDocModal: () => void;
+}
+
+interface MoveToFolderMenuProps {
+  doc: DocumentItem;
+  folders: FolderItem[];
+  isOpen: boolean;
+  onToggle: () => void;
+  onMove: (folderId: string | null) => void;
+}
+
+function MoveToFolderMenu({
+  doc,
+  folders,
+  isOpen,
+  onToggle,
+  onMove,
+}: MoveToFolderMenuProps) {
+  return (
+    <div className="relative" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={onToggle}
+        title="Move to folder"
+        className={`p-1.5 rounded-lg transition-colors ${
+          isOpen
+            ? "bg-zinc-800 text-indigo-400"
+            : "text-zinc-400 hover:text-indigo-400 hover:bg-zinc-800/60"
+        }`}
+      >
+        <FolderInput className="w-3.5 h-3.5" />
+      </button>
+
+      {isOpen && (
+        <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1.5 z-50 text-xs space-y-0.5 animate-in fade-in zoom-in-95 duration-100">
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Move to Folder
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onMove(null)}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white flex items-center justify-between gap-2"
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="truncate">No Folder (General)</span>
+            </span>
+            {doc.folderId === null && <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
+          </button>
+
+          {folders.length > 0 && <div className="my-1 border-t border-zinc-800/80" />}
+
+          {folders.map((folder) => {
+            const isCurrent = doc.folderId === folder.id;
+            return (
+              <button
+                key={folder.id}
+                type="button"
+                onClick={() => onMove(folder.id)}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white flex items-center justify-between gap-2"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: folder.color || "#6366f1" }}
+                  />
+                  <span className="truncate">{folder.name}</span>
+                </span>
+                {isCurrent && <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function FileExplorer({
@@ -39,6 +118,7 @@ export function FileExplorer({
   onOpenDocument,
   onDeleteDocument,
   onToggleFavorite,
+  onMoveDocument,
   onCreateFolder,
   onOpenNewDocModal,
 }: FileExplorerProps) {
@@ -48,6 +128,66 @@ export function FileExplorer({
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderColor, setNewFolderColor] = useState("#6366f1");
+  const [openMoveMenuDocId, setOpenMoveMenuDocId] = useState<string | null>(null);
+  const [draggingDocId, setDraggingDocId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMoveMenuDocId) return;
+    const handleOutsideClick = () => setOpenMoveMenuDocId(null);
+    document.addEventListener("click", handleOutsideClick);
+    return () => document.removeEventListener("click", handleOutsideClick);
+  }, [openMoveMenuDocId]);
+
+  const folderById = useMemo(() => {
+    const map = new Map<string, FolderItem>();
+    for (const f of folders) map.set(f.id, f);
+    return map;
+  }, [folders]);
+
+  const handleDragStartDoc = (e: React.DragEvent, doc: DocumentItem) => {
+    setDraggingDocId(doc.id);
+    e.dataTransfer.setData("text/plain", doc.id);
+    e.dataTransfer.effectAllowed = "move";
+
+    // Use a compact pill drag preview so large grid tiles never block sidebar folders
+    const ghost = document.createElement("div");
+    ghost.style.position = "fixed";
+    ghost.style.top = "-999px";
+    ghost.style.left = "-999px";
+    ghost.style.maxWidth = "220px";
+    ghost.style.padding = "6px 12px";
+    ghost.style.borderRadius = "9999px";
+    ghost.style.background = "#1e1b4b";
+    ghost.style.border = "1px solid #818cf8";
+    ghost.style.color = "#eef2ff";
+    ghost.style.fontSize = "12px";
+    ghost.style.fontWeight = "600";
+    ghost.style.boxShadow = "0 10px 25px rgba(0, 0, 0, 0.45)";
+    ghost.style.whiteSpace = "nowrap";
+    ghost.style.overflow = "hidden";
+    ghost.style.textOverflow = "ellipsis";
+    ghost.style.pointerEvents = "none";
+    ghost.textContent = `Move: ${doc.title}`;
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 0, 0);
+    window.setTimeout(() => ghost.remove(), 0);
+  };
+
+  const handleDragEndDoc = () => {
+    setDraggingDocId(null);
+    setDragOverTarget(null);
+  };
+
+  const handleDropOnFolder = (e: React.DragEvent, targetFolderId: string | null) => {
+    e.preventDefault();
+    setDraggingDocId(null);
+    setDragOverTarget(null);
+    const docId = e.dataTransfer.getData("text/plain");
+    if (docId) {
+      onMoveDocument(docId, targetFolderId);
+    }
+  };
 
   // Filter documents by active folder, search query, and status
   const filteredDocuments = useMemo(() => {
@@ -122,8 +262,23 @@ export function FileExplorer({
         <nav className="space-y-1">
           <button
             onClick={() => onSelectFolder(null)}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeFolderId === null
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setDragOverTarget("__root__");
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDragOverTarget(null);
+              }
+            }}
+            onDrop={(e) => handleDropOnFolder(e, null)}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all ${
+              dragOverTarget === "__root__"
+                ? "bg-indigo-600/35 text-white ring-2 ring-indigo-400 scale-[1.02]"
+                : draggingDocId
+                ? "text-zinc-300 border border-dashed border-indigo-500/40 bg-indigo-500/5"
+                : activeFolderId === null
                 ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
                 : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
             }`}
@@ -132,9 +287,15 @@ export function FileExplorer({
               <Folder className="w-4 h-4 text-indigo-400" />
               <span>All Documents</span>
             </div>
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono">
-              {documents.length}
-            </span>
+            {dragOverTarget === "__root__" ? (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500 text-white font-semibold">
+                Unfile
+              </span>
+            ) : (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono">
+                {documents.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -206,8 +367,23 @@ export function FileExplorer({
                 <button
                   key={folder.id}
                   onClick={() => onSelectFolder(folder.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                    isSelected
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDragOverTarget(folder.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverTarget(null);
+                    }
+                  }}
+                  onDrop={(e) => handleDropOnFolder(e, folder.id)}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all ${
+                    dragOverTarget === folder.id
+                      ? "bg-indigo-600/35 text-white ring-2 ring-indigo-400 scale-[1.02]"
+                      : draggingDocId
+                      ? "text-zinc-200 border border-dashed border-indigo-500/40 bg-indigo-500/5"
+                      : isSelected
                       ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
                       : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
                   }`}
@@ -219,9 +395,15 @@ export function FileExplorer({
                     />
                     <span className="truncate">{folder.name}</span>
                   </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono">
-                    {count}
-                  </span>
+                  {dragOverTarget === folder.id ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500 text-white font-semibold shrink-0">
+                      Drop
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono shrink-0">
+                      {count}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -331,12 +513,18 @@ export function FileExplorer({
               const confPercent = Math.round(doc.averageConfidence * 100);
               const isHighConf = confPercent >= 85;
               const isMedConf = confPercent >= 65 && confPercent < 85;
+              const docFolder = doc.folderId ? folderById.get(doc.folderId) : undefined;
 
               return (
                 <div
                   key={doc.id}
+                  draggable
+                  onDragStart={(e) => handleDragStartDoc(e, doc)}
+                  onDragEnd={handleDragEndDoc}
                   onClick={() => onOpenDocument(doc)}
-                  className="group relative rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700/80 p-5 flex flex-col justify-between transition-all duration-200 hover:shadow-xl hover:shadow-black/40 hover:-translate-y-0.5 cursor-pointer"
+                  className={`group relative rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700/80 p-5 flex flex-col justify-between transition-all duration-200 hover:shadow-xl hover:shadow-black/40 hover:-translate-y-0.5 cursor-pointer ${
+                    draggingDocId === doc.id ? "opacity-50 scale-[0.98] border-indigo-500/60" : ""
+                  }`}
                 >
                   {/* Card Header: Type badge & actions */}
                   <div className="flex items-center justify-between mb-3">
@@ -349,7 +537,19 @@ export function FileExplorer({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
+                      <MoveToFolderMenu
+                        doc={doc}
+                        folders={folders}
+                        isOpen={openMoveMenuDocId === doc.id}
+                        onToggle={() =>
+                          setOpenMoveMenuDocId((prev) => (prev === doc.id ? null : doc.id))
+                        }
+                        onMove={(targetFolderId) => {
+                          onMoveDocument(doc.id, targetFolderId);
+                          setOpenMoveMenuDocId(null);
+                        }}
+                      />
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -377,7 +577,7 @@ export function FileExplorer({
                     </div>
                   </div>
 
-                  {/* Title & Language Pair */}
+                  {/* Title, Folder Badge & Language Pair */}
                   <div className="space-y-1.5 mb-4">
                     <h3 className="font-semibold text-sm text-zinc-100 group-hover:text-indigo-300 transition-colors line-clamp-2 leading-snug">
                       {doc.title}
@@ -387,6 +587,17 @@ export function FileExplorer({
                       <span>➔</span>
                       <span className="text-zinc-200 font-medium">{getLanguageName(doc.targetLang)}</span>
                     </div>
+                    {docFolder && (
+                      <div className="pt-0.5">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-zinc-800/70 border border-zinc-700/50 text-[10px] text-zinc-300 max-w-full">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: docFolder.color || "#6366f1" }}
+                          />
+                          <span className="truncate">{docFolder.name}</span>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Metrics: Average Confidence & Verification / Flags */}
@@ -469,8 +680,13 @@ export function FileExplorer({
                 {filteredDocuments.map((doc) => (
                   <tr
                     key={doc.id}
+                    draggable
+                    onDragStart={(e) => handleDragStartDoc(e, doc)}
+                    onDragEnd={handleDragEndDoc}
                     onClick={() => onOpenDocument(doc)}
-                    className="hover:bg-zinc-800/40 cursor-pointer transition-colors group"
+                    className={`hover:bg-zinc-800/40 cursor-pointer transition-colors group ${
+                      draggingDocId === doc.id ? "opacity-50" : ""
+                    }`}
                   >
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
@@ -519,6 +735,18 @@ export function FileExplorer({
                         className="flex items-center justify-end gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <MoveToFolderMenu
+                          doc={doc}
+                          folders={folders}
+                          isOpen={openMoveMenuDocId === doc.id}
+                          onToggle={() =>
+                            setOpenMoveMenuDocId((prev) => (prev === doc.id ? null : doc.id))
+                          }
+                          onMove={(targetFolderId) => {
+                            onMoveDocument(doc.id, targetFolderId);
+                            setOpenMoveMenuDocId(null);
+                          }}
+                        />
                         <button
                           onClick={() => onToggleFavorite(doc.id)}
                           className={`p-1.5 rounded-lg ${

@@ -118,6 +118,182 @@ export const KNOWN_IDIOM_PATTERNS: Array<{
   },
 ];
 
+export interface LiterarySignal {
+  id: string;
+  label: string;
+  description: string;
+  severity: "flag" | "moderate";
+  idiomaticPenalty: number;
+  registerPenalty: number;
+  lexicalPenalty: number;
+}
+
+const LITERARY_ELEMENT_PATTERNS: Array<
+  LiterarySignal & {
+    pattern: RegExp;
+  }
+> = [
+  {
+    id: "personification",
+    label: "personification / poetic metaphor",
+    description:
+      "Attributes human emotion or agency to abstract or natural subjects; requires preserving poetic imagery without sounding awkward.",
+    severity: "flag",
+    idiomaticPenalty: 0.32,
+    registerPenalty: 0.24,
+    lexicalPenalty: 0.14,
+    pattern:
+      /\b((el|la|los|las)\s+(noche|viento|silencio|tiempo|muerte|luna|sol|ciudad|mar|bosque|sombra|olvido|alma|corazón|destino|lluvia|niebla|tarde|aurora|estrella|piedra|memoria)\s+(susurr\w+|llor\w+|cant\w+|duerm\w+|dorm\w+|despiert\w+|abraz\w+|devor\w+|ríe\w*|reía\w*|gim\w+|acech\w+|bail\w+|recuerd\w+|record\w+|olvid\w+|habl\w+|murmur\w+|calla\w*|observ\w+)|(the\s+)?(night|wind|silence|time|death|moon|sun|city|sea|shadow|memory|heart|fate|rain|mist|dawn)\s+(whispers?|whispered|weeps?|wept|cries|cried|sings?|sang|sleeps?|slept|embraces?|embraced|devours?|devoured|laughs?|laughed|haunts?|haunted|dances?|danced|remembers?|remembered|murmurs?|murmured))\b/i,
+  },
+  {
+    id: "simile",
+    label: "simile / figurative comparison",
+    description:
+      "Contains a figurative comparison whose cadence, imagery, and connotation may need creative adaptation.",
+    severity: "flag",
+    idiomaticPenalty: 0.28,
+    registerPenalty: 0.2,
+    lexicalPenalty: 0.14,
+    pattern:
+      /(\bcomo\s+si\s+(fuera|fuese|hubiera|tuviera)\b|\bcual\s+[a-záéíóúñ]{3,}\b|\bsemejante\s+a\b|\bcomo\s+(un|una)\s+(río|sombra|fuego|espada|eco|espejo|mar|viento|relámpago|fantasma|estrella|mariposa|abismo|suspiro|llama|cristal|velo|niebla)\b|\blike\s+a\s+(shadow|ghost|blade|river|storm|flame|mirror|dream|whisper|veil|ember)\b|\bas\s+if\s+(it|he|she|they|the\s+\w+)\s+were\b)/i,
+  },
+  {
+    id: "poetic_diction",
+    label: "lyrical / archaic register",
+    description:
+      "Uses elevated, poetic, or archaic vocabulary where word choice strongly shapes literary voice and mood.",
+    severity: "flag",
+    idiomaticPenalty: 0.26,
+    registerPenalty: 0.28,
+    lexicalPenalty: 0.18,
+    pattern:
+      /\b(he aquí|antaño|allende|doquier|menester|empero|vosotros|vuestra\s+merced|efímer[oa]s?|melancolía|crepúsculo|ocaso|alborada|desasosiego|penumbra|susurro|añoranza|quimeras?|desdicha|bruma|ensueño|alas|hitherto|henceforth|forsooth|thou|thy|thee|twilight|melancholy|ephemeral|yearning|reverie|solitude|slumber|ethereal)\b|(?:^|\s)¡ay\b/i,
+  },
+  {
+    id: "dialogue_voice",
+    label: "direct dialogue / narrative voice",
+    description:
+      "Contains quoted speech or dialogue markers where speaker persona, pacing, and formality (tú vs. usted) matter.",
+    severity: "moderate",
+    idiomaticPenalty: 0.14,
+    registerPenalty: 0.18,
+    lexicalPenalty: 0.08,
+    pattern: /(^\s*—|[«»“”]|"[^"]{4,}")/,
+  },
+  {
+    id: "dramatic_punctuation",
+    label: "dramatic pause / exclamation",
+    description:
+      "Uses ellipses or exclamations conveying hesitation, irony, or heightened emotion that machine translation may flatten.",
+    severity: "moderate",
+    idiomaticPenalty: 0.14,
+    registerPenalty: 0.16,
+    lexicalPenalty: 0.06,
+    pattern: /(\.{3}|…|¡[^!]{2,}!|!)/,
+  },
+  {
+    id: "subjunctive_nuance",
+    label: "subjunctive / hypothetical nuance",
+    description:
+      "Uses hypothetical, wistful, or polite subjunctive phrasing with multiple valid target registers.",
+    severity: "moderate",
+    idiomaticPenalty: 0.1,
+    registerPenalty: 0.14,
+    lexicalPenalty: 0.06,
+    pattern: /\b(ojalá|quisiera|quisiéramos|hubiera|hubiese|fuese|pudiera|siquiera|acaso|tal\s+vez)\b/i,
+  },
+];
+
+const STOPWORDS = new Set([
+  "sobre",
+  "entre",
+  "desde",
+  "hasta",
+  "donde",
+  "cuando",
+  "como",
+  "para",
+  "pero",
+  "porque",
+  "también",
+  "todos",
+  "todas",
+  "aquel",
+  "aquella",
+  "estos",
+  "estas",
+  "about",
+  "their",
+  "there",
+  "these",
+  "those",
+  "which",
+  "where",
+  "while",
+  "would",
+  "could",
+  "should",
+]);
+
+function detectPhoneticOrRhetoricalDevice(text: string): LiterarySignal | null {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-záéíóúüñ\s]/gi, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 5 && !STOPWORDS.has(w));
+
+  if (words.length < 3) return null;
+
+  // Check intentional lexical repetition (anaphora / epizeuxis)
+  const freq = new Map<string, number>();
+  for (const w of words) {
+    freq.set(w, (freq.get(w) || 0) + 1);
+  }
+  const hasRepetition = Array.from(freq.values()).some((count) => count >= 2);
+
+  // Check alliteration: 3+ content words sharing the same starting letter
+  const initialCounts = new Map<string, number>();
+  for (const w of words) {
+    const ch = w[0];
+    initialCounts.set(ch, (initialCounts.get(ch) || 0) + 1);
+  }
+  const hasAlliteration = Array.from(initialCounts.values()).some((count) => count >= 3);
+
+  if (!hasRepetition && !hasAlliteration) return null;
+
+  const label =
+    hasRepetition && hasAlliteration
+      ? "rhetorical repetition & alliteration"
+      : hasRepetition
+      ? "rhetorical repetition / anaphora"
+      : "phonetic alliteration";
+
+  return {
+    id: "phonetic_rhetoric",
+    label,
+    description:
+      "Displays deliberate sound patterning or lexical repetition; decide whether to preserve the cadence in translation.",
+    severity: hasRepetition && hasAlliteration ? "flag" : "moderate",
+    idiomaticPenalty: 0.16,
+    registerPenalty: 0.14,
+    lexicalPenalty: 0.08,
+  };
+}
+
+function detectLiteraryElements(text: string): LiterarySignal[] {
+  const signals: LiterarySignal[] = [];
+  for (const entry of LITERARY_ELEMENT_PATTERNS) {
+    if (entry.pattern.test(text)) {
+      signals.push(entry);
+    }
+  }
+  const phoneticSignal = detectPhoneticOrRhetoricalDevice(text);
+  if (phoneticSignal) {
+    signals.push(phoneticSignal);
+  }
+  return signals;
+}
+
 export interface NeuralEvaluationResult {
   segments: Segment[];
   usedOfflineFallback: boolean;
@@ -219,13 +395,19 @@ export async function callGeminiTranslation(
 You are Traduccion AI, an expert computer-aided translation (CAT) engine and translation quality auditor.
 Translate each numbered source segment from language "${sourceLang}" into "${targetLang}".
 
-CRITICAL CONFIDENCE RATING INSTRUCTION:
-Assign a confidenceScore between 0.00 and 1.00 to EACH segment:
-- 0.90 to 1.00: High confidence. Clear, direct, standard vocabulary without ambiguity.
-- 0.65 to 0.89: Moderate confidence. Valid translation, but multiple acceptable word choices exist.
-- 0.00 to 0.64: LOW CONFIDENCE (FLAGGED). Idioms, slang, cultural references, legal ambiguity, or polysemous words.
-Set isFlagged to true if confidenceScore < 0.65 or if human verification is recommended.
-Provide a clear flagReason explaining the challenge and 2-3 alternative translations with tone labels.
+CRITICAL CONFIDENCE RATING & LITERARY AUDIT INSTRUCTION:
+Be strict and calibrated across 0.00 to 1.00 — do NOT default every sentence to ~0.90:
+- 0.90 to 1.00: Strictly literal, unambiguous factual/transactional prose with a single standard translation.
+- 0.72 to 0.89: Valid translation, but phrasing, formality (tú/usted), tense, or clause ordering has notable alternatives.
+- 0.65 to 0.71: Borderline nuance, rhetorical questions, or complex multi-clause syntax worth a quick look.
+- 0.00 to 0.64: LOW CONFIDENCE (FLAGGED). Must flag idioms, slang, cultural/historical allusions, legal ambiguity, polysemous words, AND literary/stylistic elements where human creative judgment is needed:
+  * Metaphors, similes, personification, symbolism, or figurative imagery
+  * Wordplay, puns, double entendres, irony, or sarcasm
+  * Poetic/phonetic devices (alliteration, rhyme, rhythm/meter, anaphora/repetition)
+  * Lyrical, archaic, or emotionally charged diction and register shifts
+  * Dialogue voice or narrative tone nuances
+Set isFlagged to true if confidenceScore < 0.65 or if a literary/stylistic decision is present.
+Provide a clear flagReason naming the specific linguistic or literary challenge and 2-3 alternative translations using appropriate tone labels (including "literal" and "creative" for literary segments).
 
 Source Segments:
 ${JSON.stringify(drafts, null, 2)}
@@ -307,6 +489,7 @@ Respond ONLY with valid JSON matching this schema:
   return rawSegments.map((item: GeminiRawSegment, idx: number) => ({
     id: `seg_${Date.now()}_${idx + 1}`,
     order: item.order ?? idx + 1,
+    paragraphIndex: drafts[idx]?.paragraphIndex,
     sourceText: item.sourceText || drafts[idx]?.sourceText || "",
     targetText: item.targetText || "",
     originalAiText: item.targetText || "",
@@ -355,11 +538,14 @@ export async function evaluateWithNeuralEngineDetailed(
     const draft = drafts[idx];
     const text = draft.sourceText.trim();
 
-    // Check for known idioms & nuances
+    // Check for known idioms & literary/stylistic elements
     const idiomMatch = KNOWN_IDIOM_PATTERNS.find((item) => item.pattern.test(text));
+    const literarySignals = detectLiteraryElements(text);
 
     // Perform authentic translation
     let targetText = "";
+    let segmentUsedFallback = false;
+    const isBenchmark = Boolean(getBenchmarkTranslation(text, sourceLang, targetLang));
 
     // 1. Check curated high-fidelity dictionary for known benchmark sentences
     const benchmark = getBenchmarkTranslation(text, sourceLang, targetLang);
@@ -369,6 +555,7 @@ export async function evaluateWithNeuralEngineDetailed(
       targetText = text;
     } else if (networkUnavailable) {
       usedOfflineFallback = true;
+      segmentUsedFallback = true;
       targetText = fallbackTranslate(text, sourceLang, targetLang);
     } else {
       // 2. Fetch from neural translation service with dual API fallback
@@ -376,17 +563,19 @@ export async function evaluateWithNeuralEngineDetailed(
       targetText = translated.text;
       if (translated.usedFallback) {
         usedOfflineFallback = true;
+        segmentUsedFallback = true;
       }
       if (translated.networkError) {
         networkUnavailable = true;
       }
     }
 
-    // 3. Calibrated Linguistic Rubric Scoring
-    let lexicalCertainty = 0.94;
-    let idiomaticTransfer = 0.92;
-    let registerMatch = 0.90;
-    let syntacticClarity = 0.92;
+    // 3. Stricter Calibrated Linguistic & Literary Rubric Scoring
+    // Benchmark factual phrases start slightly higher than raw live MT without LLM verification.
+    let lexicalCertainty = isBenchmark ? 0.94 : 0.89;
+    let idiomaticTransfer = isBenchmark ? 0.92 : 0.86;
+    let registerMatch = isBenchmark ? 0.91 : 0.85;
+    let syntacticClarity = isBenchmark ? 0.92 : 0.88;
     let isFlagged = false;
     let flagReason: string | undefined = undefined;
     const alternatives: AlternativeTranslation[] = [];
@@ -406,56 +595,129 @@ export async function evaluateWithNeuralEngineDetailed(
       });
     }
 
-    // Structural complexity calibration
-    if (text.length > 140) {
+    // Apply literary & stylistic element penalties
+    const hasFlagLiterary = literarySignals.some((s) => s.severity === "flag");
+    const shouldFlagLiterary = hasFlagLiterary || literarySignals.length >= 2;
+
+    if (literarySignals.length > 0) {
+      const totalLexicalPenalty = Math.min(
+        0.38,
+        literarySignals.reduce((sum, s) => sum + s.lexicalPenalty, 0)
+      );
+      const totalIdiomaticPenalty = Math.min(
+        0.48,
+        literarySignals.reduce((sum, s) => sum + s.idiomaticPenalty, 0)
+      );
+      const totalRegisterPenalty = Math.min(
+        0.45,
+        literarySignals.reduce((sum, s) => sum + s.registerPenalty, 0)
+      );
+
+      lexicalCertainty = Math.max(0.45, lexicalCertainty - totalLexicalPenalty);
+      idiomaticTransfer = Math.max(0.38, idiomaticTransfer - totalIdiomaticPenalty);
+      registerMatch = Math.max(0.40, registerMatch - totalRegisterPenalty);
+
+      if (shouldFlagLiterary && !idiomMatch) {
+        isFlagged = true;
+        const labels = literarySignals.map((s) => s.label).join(", ");
+        const primaryDetail = literarySignals[0].description;
+        flagReason = `Literary element detected (${labels}): ${primaryDetail}`;
+      }
+    }
+
+    // Structural & syntactic complexity calibration (word count + punctuation density)
+    const wordCount = text.split(/\s+/).filter(Boolean).length;
+    const clauseMarkers = (text.match(/[,;:—()]/g) || []).length;
+
+    if (text.length > 160 || wordCount > 28) {
+      syntacticClarity = Math.max(0.58, syntacticClarity - 0.22);
+      lexicalCertainty = Math.max(0.62, lexicalCertainty - 0.12);
+    } else if (text.length > 100 || wordCount > 18) {
       syntacticClarity = Math.max(0.68, syntacticClarity - 0.14);
-      lexicalCertainty = Math.max(0.70, lexicalCertainty - 0.08);
-    } else if (text.length > 90) {
-      syntacticClarity = Math.max(0.78, syntacticClarity - 0.08);
+      lexicalCertainty = Math.max(0.68, lexicalCertainty - 0.06);
+    } else if (wordCount > 12 || clauseMarkers >= 2) {
+      syntacticClarity = Math.max(0.76, syntacticClarity - 0.06);
     }
 
+    if (clauseMarkers >= 3) {
+      syntacticClarity = Math.max(0.55, syntacticClarity - 0.08);
+    }
+
+    // Interrogative and formality calibration
     if (text.includes("?") || text.includes("¿")) {
-      registerMatch = Math.max(0.75, registerMatch - 0.08);
+      registerMatch = Math.max(0.65, registerMatch - 0.10);
     }
 
-    const compositeConfidence = Math.round(
-      (lexicalCertainty * 0.35 +
-        idiomaticTransfer * 0.35 +
-        registerMatch * 0.15 +
-        syntacticClarity * 0.15) *
-        100
-    ) / 100;
+    // Penalize offline dictionary fallback on non-benchmark text
+    if (segmentUsedFallback && !isBenchmark) {
+      lexicalCertainty = Math.max(0.40, lexicalCertainty - 0.20);
+      idiomaticTransfer = Math.max(0.40, idiomaticTransfer - 0.18);
+    }
+
+    let compositeConfidence =
+      Math.round(
+        (lexicalCertainty * 0.35 +
+          idiomaticTransfer * 0.35 +
+          registerMatch * 0.15 +
+          syntacticClarity * 0.15) *
+          100
+      ) / 100;
+
+    if (shouldFlagLiterary && !idiomMatch) {
+      compositeConfidence = Math.min(compositeConfidence, 0.62);
+    }
 
     const finalConfidence = idiomMatch ? idiomMatch.defaultConfidence : compositeConfidence;
 
     if (finalConfidence < 0.65) {
       isFlagged = true;
       if (!flagReason) {
-        flagReason = "Low confidence: Multiple valid registers or subtle semantic ambiguity detected.";
+        flagReason =
+          "Low confidence: Complex syntax, register ambiguity, or stylistic nuance requires human review.";
       }
     }
 
     // Ensure alternatives exist for human reviewer
     if (alternatives.length === 0) {
-      alternatives.push(
-        {
-          id: `alt_${idx}_formal`,
-          text: targetText,
-          toneLabel: "formal",
-          explanation: "Standard formal translation preserving register and syntactic structure.",
-        },
-        {
-          id: `alt_${idx}_concise`,
-          text: toConciseVariant(targetText),
-          toneLabel: "concise",
-          explanation: "Streamlined, direct rendering eliminating redundant lexical fillers.",
-        }
-      );
+      if (shouldFlagLiterary) {
+        alternatives.push(
+          {
+            id: `alt_${idx}_literal`,
+            text: targetText,
+            toneLabel: "literal",
+            explanation:
+              "Direct rendering preserving original imagery; review whether figurative cadence reads naturally.",
+          },
+          {
+            id: `alt_${idx}_creative`,
+            text: toConciseVariant(targetText),
+            toneLabel: "creative",
+            explanation:
+              "Stylistically tightened draft—consider adapting metaphor, rhythm, or diction to fit the surrounding voice.",
+          }
+        );
+      } else {
+        alternatives.push(
+          {
+            id: `alt_${idx}_formal`,
+            text: targetText,
+            toneLabel: "formal",
+            explanation: "Standard formal translation preserving register and syntactic structure.",
+          },
+          {
+            id: `alt_${idx}_concise`,
+            text: toConciseVariant(targetText),
+            toneLabel: "concise",
+            explanation: "Streamlined, direct rendering eliminating redundant lexical fillers.",
+          }
+        );
+      }
     }
 
     results.push({
       id: `seg_${Date.now()}_${idx + 1}`,
       order: draft.order,
+      paragraphIndex: draft.paragraphIndex,
       sourceText: text,
       targetText: targetText,
       originalAiText: targetText,

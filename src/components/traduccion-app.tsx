@@ -125,6 +125,19 @@ export default function TraduccionApp() {
     }
   };
 
+  // Move a document into a folder (or back to root when folderId is null)
+  const handleMoveDocument = (docId: string, folderId: string | null) => {
+    const updatedAt = new Date().toISOString();
+    const nextDocs = documents.map((d) =>
+      d.id === docId ? { ...d, folderId, updatedAt } : d
+    );
+    setDocuments(nextDocs);
+    saveStoredDocuments(nextDocs, user.id);
+    if (activeDocument?.id === docId) {
+      setActiveDocument({ ...activeDocument, folderId, updatedAt });
+    }
+  };
+
   // Create a new folder
   const handleCreateFolder = (name: string, color?: string) => {
     const newFolder: FolderItem = {
@@ -263,6 +276,7 @@ export default function TraduccionApp() {
             onOpenDocument={handleOpenDocument}
             onDeleteDocument={handleDeleteDocument}
             onToggleFavorite={handleToggleFavorite}
+            onMoveDocument={handleMoveDocument}
             onCreateFolder={handleCreateFolder}
             onOpenNewDocModal={() => setIsNewDocModalOpen(true)}
           />
@@ -285,7 +299,7 @@ export default function TraduccionApp() {
         <NewTranslationModal
           isOpen={isNewDocModalOpen}
           onClose={() => setIsNewDocModalOpen(false)}
-          folderId={activeFolderId}
+          folderId={folders.some((f) => f.id === activeFolderId) ? activeFolderId : null}
           onDocumentCreated={handleDocumentCreated}
         />
       )}

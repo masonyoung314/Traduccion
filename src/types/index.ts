@@ -19,6 +19,7 @@ export interface RubricScores {
 export interface Segment {
   id: string;
   order: number;
+  paragraphIndex?: number;
   sourceText: string;
   targetText: string;
   originalAiText: string;
@@ -45,6 +46,7 @@ export interface DocumentItem {
   verifiedSegments: number;
   averageConfidence: number;   // 0.0 - 1.0
   segments: Segment[];
+  compiledTargetText?: string; // Optional user-edited cohesive document draft
   isFavorite: boolean;
   createdAt: string;
   updatedAt: string;

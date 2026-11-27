@@ -13,10 +13,17 @@ import {
   Save,
   Wand2,
   Sparkles,
+  Copy,
+  Layers,
+  BookOpen,
 } from "lucide-react";
 import { DocumentItem, AlternativeTranslation } from "@/types";
 import { getLanguageName } from "@/lib/constants/languages";
-import { exportDocument } from "@/lib/exporters";
+import {
+  exportDocument,
+  assembleDocumentText,
+  getCohesiveTargetText,
+} from "@/lib/exporters";
 import { recomputeDocumentStats } from "@/lib/storage/workspace-store";
 import confetti from "canvas-confetti";
 
@@ -36,6 +43,8 @@ export function DualPaneEditor({
     initialDoc.segments[0]?.id || null
   );
   const [filterMode, setFilterMode] = useState<"all" | "flagged" | "unverified">("all");
+  const [editorMode, setEditorMode] = useState<"segments" | "document">("segments");
+  const [copiedFullDoc, setCopiedFullDoc] = useState(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved");
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -166,9 +175,45 @@ export function DualPaneEditor({
   const handleJumpToNextFlag = () => {
     const nextFlag = doc.segments.find((s) => s.isFlagged && !s.isHumanVerified);
     if (nextFlag) {
+      setEditorMode("segments");
       setActiveSegmentId(nextFlag.id);
-      const element = document.getElementById(`target-seg-${nextFlag.id}`);
-      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => {
+        const element = document.getElementById(`target-seg-${nextFlag.id}`);
+        element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 50);
+    }
+  };
+
+  // Cohesive Full Document text values & actions
+  const cohesiveSourceText = useMemo(
+    () => assembleDocumentText(doc.segments, "sourceText"),
+    [doc.segments]
+  );
+  const cohesiveTargetText = useMemo(() => getCohesiveTargetText(doc), [doc]);
+
+  const handleCohesiveTextChange = (nextText: string) => {
+    handleSaveDocChanges({
+      ...doc,
+      compiledTargetText: nextText,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleSyncFromSegments = () => {
+    handleSaveDocChanges({
+      ...doc,
+      compiledTargetText: undefined,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleCopyCohesiveText = async () => {
+    try {
+      await navigator.clipboard.writeText(cohesiveTargetText);
+      setCopiedFullDoc(true);
+      setTimeout(() => setCopiedFullDoc(false), 1800);
+    } catch (err) {
+      console.error("Failed to copy text:", err);
     }
   };
 
@@ -302,7 +347,7 @@ export function DualPaneEditor({
             </button>
 
             {isExportMenuOpen && (
-              <div className="absolute right-0 mt-2 w-48 rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1 z-50 text-xs space-y-0.5 animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1 z-50 text-xs space-y-0.5 animate-in fade-in zoom-in-95 duration-100">
                 <button
                   onClick={() => {
                     exportDocument(doc, "txt");
@@ -311,7 +356,7 @@ export function DualPaneEditor({
                   className="w-full text-left px-3 py-2 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white flex items-center gap-2"
                 >
                   <FileText className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Plain Text (.txt)</span>
+                  <span>Cohesive Text (.txt)</span>
                 </button>
                 <button
                   onClick={() => {
@@ -321,7 +366,17 @@ export function DualPaneEditor({
                   className="w-full text-left px-3 py-2 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white flex items-center gap-2"
                 >
                   <FileCode className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Markdown (.md)</span>
+                  <span>Cohesive Markdown (.md)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    exportDocument(doc, "bilingual_markdown");
+                    setIsExportMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white flex items-center gap-2"
+                >
+                  <Layers className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Bilingual Review (.md)</span>
                 </button>
                 <button
                   onClick={() => {
@@ -351,45 +406,79 @@ export function DualPaneEditor({
         </div>
       </header>
 
-      {/* Filter Tabs Bar */}
-      <div className="px-4 sm:px-6 py-2 border-b border-zinc-850 bg-zinc-950/60 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-500 font-medium mr-1">Filter Segments:</span>
-          <button
-            onClick={() => setFilterMode("all")}
-            className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-              filterMode === "all"
-                ? "bg-zinc-800 text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            All ({doc.totalSegments})
-          </button>
-          <button
-            onClick={() => setFilterMode("flagged")}
-            className={`px-2.5 py-1 rounded-lg transition-colors font-medium flex items-center gap-1.5 ${
-              filterMode === "flagged"
-                ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                : "text-zinc-400 hover:text-rose-400"
-            }`}
-          >
-            <AlertTriangle className="w-3 h-3 text-rose-400" />
-            <span>Flagged ({doc.flaggedSegments})</span>
-          </button>
-          <button
-            onClick={() => setFilterMode("unverified")}
-            className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-              filterMode === "unverified"
-                ? "bg-zinc-800 text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            Unverified ({doc.totalSegments - doc.verifiedSegments})
-          </button>
+      {/* Mode Switcher & Filter Tabs Bar */}
+      <div className="px-4 sm:px-6 py-2 border-b border-zinc-850 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Segments vs Full Document Mode Toggle */}
+          <div className="flex items-center rounded-xl bg-zinc-900 border border-zinc-800 p-0.5">
+            <button
+              type="button"
+              onClick={() => setEditorMode("segments")}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                editorMode === "segments"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Segments</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorMode("document")}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                editorMode === "document"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Full Document</span>
+            </button>
+          </div>
+
+          {editorMode === "segments" && (
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-500 font-medium mr-1">Filter:</span>
+              <button
+                onClick={() => setFilterMode("all")}
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
+                  filterMode === "all"
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                All ({doc.totalSegments})
+              </button>
+              <button
+                onClick={() => setFilterMode("flagged")}
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium flex items-center gap-1.5 ${
+                  filterMode === "flagged"
+                    ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                    : "text-zinc-400 hover:text-rose-400"
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3 text-rose-400" />
+                <span>Flagged ({doc.flaggedSegments})</span>
+              </button>
+              <button
+                onClick={() => setFilterMode("unverified")}
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
+                  filterMode === "unverified"
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Unverified ({doc.totalSegments - doc.verifiedSegments})
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="text-[11px] text-zinc-500 hidden sm:block">
-          Click flagged segments to view AI uncertainty explanations & curated alternatives
+          {editorMode === "segments"
+            ? "Click flagged segments to view AI uncertainty explanations & curated alternatives"
+            : "Edit the full translated document as cohesive prose; exports use this cohesive draft"}
         </div>
       </div>
 
@@ -414,41 +503,47 @@ export function DualPaneEditor({
             </span>
           </div>
 
-          <div className="space-y-4">
-            {displayedSegments.map((segment) => {
-              const isActive = activeSegmentId === segment.id;
+          {editorMode === "document" ? (
+            <div className="flex-1 rounded-2xl bg-zinc-900/50 border border-zinc-800/80 p-5 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap select-text overflow-y-auto">
+              {cohesiveSourceText}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {displayedSegments.map((segment) => {
+                const isActive = activeSegmentId === segment.id;
 
-              return (
-                <div
-                  key={segment.id}
-                  id={`source-seg-${segment.id}`}
-                  onClick={() => setActiveSegmentId(segment.id)}
-                  className={`rounded-xl p-4 transition-all duration-150 border cursor-pointer ${
-                    isActive
-                      ? "bg-zinc-900/90 border-indigo-500/50 shadow-md shadow-indigo-500/5"
-                      : "bg-zinc-900/40 hover:bg-zinc-900/60 border-zinc-800/60 hover:border-zinc-700/60"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10px] font-mono font-semibold text-zinc-500 bg-zinc-800/50 px-1.5 py-0.5 rounded">
-                      #{segment.order.toString().padStart(2, "0")}
-                    </span>
-
-                    {segment.isFlagged && !segment.isHumanVerified && (
-                      <span className="text-[10px] text-rose-400 flex items-center gap-1 font-medium">
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>Challenging Segment</span>
+                return (
+                  <div
+                    key={segment.id}
+                    id={`source-seg-${segment.id}`}
+                    onClick={() => setActiveSegmentId(segment.id)}
+                    className={`rounded-xl p-4 transition-all duration-150 border cursor-pointer ${
+                      isActive
+                        ? "bg-zinc-900/90 border-indigo-500/50 shadow-md shadow-indigo-500/5"
+                        : "bg-zinc-900/40 hover:bg-zinc-900/60 border-zinc-800/60 hover:border-zinc-700/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-mono font-semibold text-zinc-500 bg-zinc-800/50 px-1.5 py-0.5 rounded">
+                        #{segment.order.toString().padStart(2, "0")}
                       </span>
-                    )}
-                  </div>
 
-                  <p className="text-sm text-zinc-200 leading-relaxed font-sans select-text">
-                    {segment.sourceText}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
+                      {segment.isFlagged && !segment.isHumanVerified && (
+                        <span className="text-[10px] text-rose-400 flex items-center gap-1 font-medium">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Challenging Segment</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-sm text-zinc-200 leading-relaxed font-sans select-text">
+                      {segment.sourceText}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* RIGHT PANE: TARGET TRANSLATION & CONFIDENCE STUDIO */}
@@ -459,17 +554,81 @@ export function DualPaneEditor({
           <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800/60 text-xs">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-zinc-300 uppercase tracking-wider text-[11px]">
-                Target Translation & AI Review
+                {editorMode === "document"
+                  ? "Cohesive Target Document"
+                  : "Target Translation & AI Review"}
               </span>
               <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400 uppercase">
                 {doc.targetLang}
               </span>
+              {editorMode === "document" && doc.compiledTargetText !== undefined && (
+                <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 text-[10px] font-medium">
+                  Custom Draft
+                </span>
+              )}
             </div>
-            <span className="text-zinc-500 text-[11px]">
-              Human-in-the-loop Editing
-            </span>
+
+            {editorMode === "document" ? (
+              <div className="flex items-center gap-2">
+                {doc.compiledTargetText !== undefined && (
+                  <button
+                    type="button"
+                    onClick={handleSyncFromSegments}
+                    title="Discard full-document divergence and reassemble from individual segments"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-[11px] font-medium transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Sync from Segments</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyCohesiveText}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-[11px] font-medium transition-colors"
+                >
+                  {copiedFullDoc ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      <span className="text-emerald-400">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 text-indigo-400" />
+                      <span>Copy Text</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <span className="text-zinc-500 text-[11px]">
+                Human-in-the-loop Editing
+              </span>
+            )}
           </div>
 
+          {editorMode === "document" ? (
+            <div className="flex-1 flex flex-col gap-2">
+              <textarea
+                value={cohesiveTargetText}
+                onChange={(e) => handleCohesiveTextChange(e.target.value)}
+                placeholder="Your full cohesive translation appears here..."
+                className="flex-1 min-h-[420px] w-full p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800 focus:border-indigo-500 text-zinc-100 text-sm focus:outline-none resize-none leading-relaxed font-sans transition-colors"
+              />
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 px-1">
+                <span>
+                  {cohesiveTargetText.trim()
+                    ? cohesiveTargetText.trim().split(/\s+/).length
+                    : 0}{" "}
+                  words
+                </span>
+                <span>
+                  {doc.compiledTargetText !== undefined
+                    ? "Editing full cohesive draft directly (saved independently of segments)"
+                    : "Live-synced from segments — start typing here to edit as a whole"}
+                </span>
+              </div>
+            </div>
+          ) : (
           <div className="space-y-4">
             {displayedSegments.map((segment) => {
               const isActive = activeSegmentId === segment.id;
@@ -635,6 +794,7 @@ export function DualPaneEditor({
               );
             })}
           </div>
+          )}
         </section>
       </div>
     </div>

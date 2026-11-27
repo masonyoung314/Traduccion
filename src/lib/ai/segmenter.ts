@@ -1,11 +1,12 @@
 export interface SourceSegmentDraft {
   order: number;
+  paragraphIndex?: number;
   sourceText: string;
 }
 
 /**
  * Splits raw source text or document content into semantic segments (sentences/clauses)
- * using Intl.Segmenter with fallback splitting.
+ * using Intl.Segmenter with fallback splitting, preserving paragraph indices.
  */
 export function segmentText(rawText: string, locale: string = "es"): SourceSegmentDraft[] {
   if (!rawText || rawText.trim().length === 0) {
@@ -16,6 +17,7 @@ export function segmentText(rawText: string, locale: string = "es"): SourceSegme
   const paragraphs = rawText.split(/\n\s*\n/);
   const drafts: SourceSegmentDraft[] = [];
   let currentOrder = 1;
+  let paragraphIndex = 0;
 
   for (const para of paragraphs) {
     const cleanPara = para.trim();
@@ -34,6 +36,7 @@ export function segmentText(rawText: string, locale: string = "es"): SourceSegme
         if (sentence.length > 0) {
           drafts.push({
             order: currentOrder++,
+            paragraphIndex,
             sourceText: sentence,
           });
         }
@@ -47,17 +50,21 @@ export function segmentText(rawText: string, locale: string = "es"): SourceSegme
         if (trimmed.length > 0) {
           drafts.push({
             order: currentOrder++,
+            paragraphIndex,
             sourceText: trimmed,
           });
         }
       }
     }
+
+    paragraphIndex++;
   }
 
   // Safety fallback if no segments were created
   if (drafts.length === 0 && rawText.trim().length > 0) {
     drafts.push({
       order: 1,
+      paragraphIndex: 0,
       sourceText: rawText.trim(),
     });
   }

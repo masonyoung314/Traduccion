@@ -3,6 +3,7 @@ import { test, describe } from "node:test";
 import { segmentText } from "../src/lib/ai/segmenter";
 import { translateAndScoreSegments } from "../src/lib/ai/translator";
 import { recomputeDocumentStats } from "../src/lib/storage/workspace-store";
+import { assembleDocumentText, getCohesiveTargetText } from "../src/lib/exporters";
 import { DocumentItem } from "../src/types";
 
 describe("Traduccion — Core Translation & Verification System", () => {
@@ -84,6 +85,43 @@ Las partes se someten voluntariamente a los tribunales de Madrid capital.`;
     assert.ok(results[0].targetText.length > 0);
   });
 
+  test("Literary elements (personification, simile, poetic diction) are flagged for human review", async () => {
+    const drafts = [
+      {
+        order: 1,
+        sourceText: "El viento susurraba secretos en la penumbra como una sombra olvidada.",
+      },
+      {
+        order: 2,
+        sourceText: "La reunión comienza a las diez de la mañana.",
+      },
+    ];
+
+    const results = await translateAndScoreSegments(drafts, "es", "en");
+    assert.strictEqual(results.length, 2);
+
+    const literarySeg = results[0];
+    const plainSeg = results[1];
+
+    assert.strictEqual(literarySeg.isFlagged, true, "Literary imagery should be flagged");
+    assert.ok(
+      literarySeg.confidenceScore < 0.65,
+      `Expected literary segment confidence < 0.65, got ${literarySeg.confidenceScore}`
+    );
+    assert.ok(
+      literarySeg.flagReason?.toLowerCase().includes("literary"),
+      `Expected flagReason to mention literary element, got ${literarySeg.flagReason}`
+    );
+    assert.ok(
+      literarySeg.alternatives.some((a) => a.toneLabel === "creative" || a.toneLabel === "literal"),
+      "Literary segment should offer creative/literal alternatives"
+    );
+    assert.ok(
+      plainSeg.confidenceScore > literarySeg.confidenceScore,
+      "Plain factual sentence should score higher than literary sentence"
+    );
+  });
+
   test("Document statistics correctly recompute upon verification", () => {
     const dummyDoc: DocumentItem = {
       id: "doc_test",
@@ -148,5 +186,81 @@ Las partes se someten voluntariamente a los tribunales de Madrid capital.`;
     assert.strictEqual(stats.flaggedSegments, 0);
     assert.strictEqual(stats.verifiedSegments, 2);
     assert.strictEqual(stats.status, "completed");
+  });
+
+  test("Cohesive document assembler preserves paragraphs and custom compiled edits", () => {
+    const source = `Primera oración del párrafo uno. Segunda oración del párrafo uno.
+
+Primera oración del párrafo dos.`;
+    const drafts = segmentText(source, "es");
+    assert.strictEqual(drafts.length, 3);
+    assert.strictEqual(drafts[0].paragraphIndex, 0);
+    assert.strictEqual(drafts[1].paragraphIndex, 0);
+    assert.strictEqual(drafts[2].paragraphIndex, 1);
+
+    const doc: DocumentItem = {
+      id: "doc_cohesive",
+      folderId: null,
+      title: "Cohesive Doc",
+      sourceLang: "es",
+      targetLang: "en",
+      status: "translating",
+      fileType: "manual",
+      totalSegments: 3,
+      flaggedSegments: 0,
+      verifiedSegments: 0,
+      averageConfidence: 0.88,
+      isFavorite: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      segments: [
+        {
+          id: "s1",
+          order: 1,
+          paragraphIndex: 0,
+          sourceText: drafts[0].sourceText,
+          targetText: "First sentence of paragraph one.",
+          originalAiText: "First sentence of paragraph one.",
+          confidenceScore: 0.9,
+          isFlagged: false,
+          isHumanVerified: false,
+          alternatives: [],
+        },
+        {
+          id: "s2",
+          order: 2,
+          paragraphIndex: 0,
+          sourceText: drafts[1].sourceText,
+          targetText: "Second sentence of paragraph one.",
+          originalAiText: "Second sentence of paragraph one.",
+          confidenceScore: 0.88,
+          isFlagged: false,
+          isHumanVerified: false,
+          alternatives: [],
+        },
+        {
+          id: "s3",
+          order: 3,
+          paragraphIndex: 1,
+          sourceText: drafts[2].sourceText,
+          targetText: "First sentence of paragraph two.",
+          originalAiText: "First sentence of paragraph two.",
+          confidenceScore: 0.86,
+          isFlagged: false,
+          isHumanVerified: false,
+          alternatives: [],
+        },
+      ],
+    };
+
+    const assembled = assembleDocumentText(doc.segments, "targetText");
+    assert.strictEqual(
+      assembled,
+      "First sentence of paragraph one. Second sentence of paragraph one.\n\nFirst sentence of paragraph two."
+    );
+    assert.strictEqual(getCohesiveTargetText(doc), assembled);
+
+    doc.compiledTargetText = "Custom cohesive full-document edit.";
+    assert.strictEqual(getCohesiveTargetText(doc), "Custom cohesive full-document edit.");
   });
 });
