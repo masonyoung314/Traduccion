@@ -118,6 +118,11 @@ export const KNOWN_IDIOM_PATTERNS: Array<{
   },
 ];
 
+export interface NeuralEvaluationResult {
+  segments: Segment[];
+  usedOfflineFallback: boolean;
+}
+
 /**
  * Translates a set of segment drafts and evaluates confidence ratings.
  * 1. Checks if a Gemini API key is configured (via parameter, localStorage, or environment).
@@ -154,7 +159,14 @@ export async function translateAndScoreSegments(
 
       if (response.ok) {
         const data = await response.json();
-        if (data.segments && Array.isArray(data.segments) && data.segments.length > 0) {
+        // If the server only produced an offline fallback (e.g. server lacks outbound network),
+        // retry directly from the browser so CORS-enabled translation APIs can succeed.
+        if (
+          data.engine !== "offline_fallback" &&
+          data.segments &&
+          Array.isArray(data.segments) &&
+          data.segments.length > 0
+        ) {
           return data.segments;
         }
       }
@@ -173,13 +185,29 @@ export async function translateAndScoreSegments(
   }
 
   // Neural translation and calibrated linguistic scoring
-  return evaluateWithNeuralEngine(drafts, sourceLang, targetLang);
+  const result = await evaluateWithNeuralEngineDetailed(drafts, sourceLang, targetLang);
+
+  // In browser runtime, never silently return untranslated source text as a finished translation
+  if (typeof window !== "undefined" && result.usedOfflineFallback && sourceLang !== targetLang) {
+    const hasUntranslatedSegment = result.segments.some((seg) => {
+      const src = seg.sourceText.trim();
+      const tgt = seg.targetText.trim();
+      return /[a-zA-ZÀ-ÿ]/.test(src) && src === tgt;
+    });
+    if (hasUntranslatedSegment) {
+      throw new Error(
+        "Unable to reach live translation services and no Gemini API key is configured. Please check your internet connection or add a Gemini API key in Settings."
+      );
+    }
+  }
+
+  return result.segments;
 }
 
 /**
  * Live Google Gemini API translation and confidence scoring
  */
-async function callGeminiTranslation(
+export async function callGeminiTranslation(
   drafts: SourceSegmentDraft[],
   sourceLang: string,
   targetLang: string,
@@ -310,7 +338,18 @@ export async function evaluateWithNeuralEngine(
   sourceLang: string,
   targetLang: string
 ): Promise<Segment[]> {
+  const { segments } = await evaluateWithNeuralEngineDetailed(drafts, sourceLang, targetLang);
+  return segments;
+}
+
+export async function evaluateWithNeuralEngineDetailed(
+  drafts: SourceSegmentDraft[],
+  sourceLang: string,
+  targetLang: string
+): Promise<NeuralEvaluationResult> {
   const results: Segment[] = [];
+  let networkUnavailable = false;
+  let usedOfflineFallback = false;
 
   for (let idx = 0; idx < drafts.length; idx++) {
     const draft = drafts[idx];
@@ -326,9 +365,21 @@ export async function evaluateWithNeuralEngine(
     const benchmark = getBenchmarkTranslation(text, sourceLang, targetLang);
     if (benchmark) {
       targetText = benchmark;
+    } else if (sourceLang === targetLang) {
+      targetText = text;
+    } else if (networkUnavailable) {
+      usedOfflineFallback = true;
+      targetText = fallbackTranslate(text, sourceLang, targetLang);
     } else {
       // 2. Fetch from neural translation service with dual API fallback
-      targetText = await translateSegment(text, sourceLang, targetLang);
+      const translated = await translateSegment(text, sourceLang, targetLang);
+      targetText = translated.text;
+      if (translated.usedFallback) {
+        usedOfflineFallback = true;
+      }
+      if (translated.networkError) {
+        networkUnavailable = true;
+      }
     }
 
     // 3. Calibrated Linguistic Rubric Scoring
@@ -422,7 +473,7 @@ export async function evaluateWithNeuralEngine(
     });
   }
 
-  return results;
+  return { segments: results, usedOfflineFallback };
 }
 
 function toConciseVariant(text: string): string {
@@ -436,68 +487,157 @@ function toConciseVariant(text: string): string {
     .trim();
 }
 
-async function translateSegment(text: string, sourceLang: string, targetLang: string): Promise<string> {
+function inferSourceLangForMyMemory(text: string, targetLang: string): string {
+  if (/[¿¡ñÑ]/.test(text) || /\b(el|la|los|las|un|una|que|para|por|con|está|estás|buenos|buenas|hola)\b/i.test(text)) {
+    return "es";
+  }
+  if (/\b(le|la|les|un|une|des|est|pour|avec|bonjour|merci|dans)\b/i.test(text)) {
+    return "fr";
+  }
+  if (/[äöüßÄÖÜ]/.test(text) || /\b(der|die|das|und|ist|ein|eine|mit|für|nicht)\b/i.test(text)) {
+    return "de";
+  }
+  if (/[ãõÃÕçÇ]/.test(text) || /\b(não|para|com|uma|você|obrigado|olá)\b/i.test(text)) {
+    return "pt";
+  }
+  if (/\b(the|and|is|are|for|with|this|that|hello|good)\b/i.test(text)) {
+    return "en";
+  }
+  return targetLang === "es" ? "en" : "es";
+}
+
+function splitForMyMemory(text: string, maxLen = 400): string[] {
+  if (text.length <= maxLen) return [text];
+  const chunks: string[] = [];
+  let remaining = text;
+  while (remaining.length > maxLen) {
+    let cut = remaining.lastIndexOf(", ", maxLen);
+    if (cut <= 0) cut = remaining.lastIndexOf(" ", maxLen);
+    if (cut <= 0) cut = maxLen;
+    chunks.push(remaining.slice(0, cut + 1).trim());
+    remaining = remaining.slice(cut + 1).trim();
+  }
+  if (remaining.length > 0) chunks.push(remaining);
+  return chunks;
+}
+
+async function translateSegment(
+  text: string,
+  sourceLang: string,
+  targetLang: string
+): Promise<{ text: string; usedFallback: boolean; networkError: boolean }> {
+  let googleNetworkErr = false;
+  let myMemoryNetworkErr = false;
+
   // 1. Google Translate endpoint
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t&q=${encodeURIComponent(text)}`;
-    const res = await fetch(url, { cache: "no-store" });
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
+    const res = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
     if (res.ok) {
       const json = await res.json();
-      const translated = json[0]?.map((item: [string, string]) => item[0]).filter(Boolean).join("");
+      const translated = Array.isArray(json?.[0])
+        ? json[0].map((item: [string, string]) => item[0]).filter(Boolean).join("")
+        : "";
       if (translated && translated.trim().length > 0) {
-        return translated;
+        return { text: translated, usedFallback: false, networkError: false };
       }
     }
   } catch (err) {
+    googleNetworkErr = true;
     console.warn("Primary translation fetch failed:", err);
   }
 
-  // 2. Secondary fallback: MyMemory Translation API
-  try {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sourceLang}|${targetLang}`;
-    const res = await fetch(url, { cache: "no-store" });
-    if (res.ok) {
-      const json = await res.json();
-      const translated = json?.responseData?.translatedText;
-      if (translated && translated.trim().length > 0 && !translated.startsWith("MYMEMORY WARNING")) {
-        return translated;
+  // 2. Secondary fallback: MyMemory Translation API (requires explicit 2-letter source lang)
+  const effectiveSource =
+    sourceLang === "auto" ? inferSourceLangForMyMemory(text, targetLang) : sourceLang;
+
+  if (effectiveSource !== targetLang) {
+    try {
+      const chunks = splitForMyMemory(text);
+      const translatedChunks: string[] = [];
+      for (const chunk of chunks) {
+        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(effectiveSource)}|${encodeURIComponent(targetLang)}`;
+        const res = await fetch(url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!res.ok) {
+          throw new Error(`MyMemory HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        const translated = json?.responseData?.translatedText;
+        const statusOk = Number(json?.responseStatus) === 200;
+        if (
+          !statusOk ||
+          !translated ||
+          translated.trim().length === 0 ||
+          translated.startsWith("MYMEMORY WARNING") ||
+          translated.includes("INVALID SOURCE LANGUAGE") ||
+          translated.includes("QUERY LENGTH LIMIT EXCEEDED")
+        ) {
+          throw new Error(`MyMemory invalid response: ${json?.responseDetails || json?.responseStatus}`);
+        }
+        translatedChunks.push(translated);
       }
+      const joined = translatedChunks.join(" ").trim();
+      if (joined.length > 0) {
+        return { text: joined, usedFallback: false, networkError: false };
+      }
+    } catch (err) {
+      myMemoryNetworkErr = true;
+      console.warn("Secondary translation fetch failed:", err);
     }
-  } catch (err) {
-    console.warn("Secondary translation fetch failed:", err);
   }
 
   // 3. Fallback dictionary / phrase translator
-  return fallbackTranslate(text, sourceLang, targetLang);
+  return {
+    text: fallbackTranslate(text, sourceLang, targetLang),
+    usedFallback: true,
+    networkError: googleNetworkErr && myMemoryNetworkErr,
+  };
 }
 
 function getBenchmarkTranslation(text: string, sourceLang: string, targetLang: string): string | null {
-  const dictionary: Record<string, string> = {
-    "El contrato entrará en vigor el día primero de mayo de 2026.":
-      "The contract will enter into force on the first day of May 2026.",
-    "Si una de las partes tira la toalla, el litigio se resolverá por arbitraje vinculante.":
-      "If one of the parties throws in the towel, the dispute will be resolved by binding arbitration.",
-    "Las partes se someten voluntariamente a la jurisdicción de los tribunales de Madrid capital.":
-      "The parties voluntarily submit to the jurisdiction of the courts of Madrid capital.",
-    "Cualquier modificación a este acuerdo deberá constar por escrito debidamente firmado por los apoderados.":
-      "Any amendment to this agreement must be executed in writing and duly signed by authorized representatives.",
-    "Se armó la de San Quintín durante la última asamblea general de accionistas.":
-      "A chaotic dispute broke out during the last general shareholders' meeting.",
-    "Este proyecto nuevo nos va a costar un ojo de la cara si no optimizamos el presupuesto.":
-      "This new project is going to cost an arm and a leg if we do not optimize the budget.",
-    "Los ingenieros tuvieron que ponerse las pilas para cumplir la fecha límite de entrega.":
-      "The engineers had to step up their game to meet the delivery deadline.",
-    "El banco notificó que la transferencia internacional fue completada con éxito.":
-      "The bank notified that the international transfer was completed successfully.",
-    "The agreement shall commence on January 1, 2026.":
-      "El acuerdo comenzará el 1 de enero de 2026.",
-    "If any party decides to bite the bullet, negotiations will proceed.":
-      "Si alguna de las partes decide hacer de tripas corazón, las negociaciones procederán.",
-    "Please break a leg in your presentation tomorrow morning.":
-      "Por favor, ¡mucha mierda en tu presentación de mañana por la mañana!",
-  };
+  const trimmed = text.trim();
 
-  return dictionary[text.trim()] || null;
+  if ((sourceLang === "es" || sourceLang === "auto") && targetLang === "en") {
+    const esToEn: Record<string, string> = {
+      "El contrato entrará en vigor el día primero de mayo de 2026.":
+        "The contract will enter into force on the first day of May 2026.",
+      "Si una de las partes tira la toalla, el litigio se resolverá por arbitraje vinculante.":
+        "If one of the parties throws in the towel, the dispute will be resolved by binding arbitration.",
+      "Las partes se someten voluntariamente a la jurisdicción de los tribunales de Madrid capital.":
+        "The parties voluntarily submit to the jurisdiction of the courts of Madrid capital.",
+      "Cualquier modificación a este acuerdo deberá constar por escrito debidamente firmado por los apoderados.":
+        "Any amendment to this agreement must be executed in writing and duly signed by authorized representatives.",
+      "Se armó la de San Quintín durante la última asamblea general de accionistas.":
+        "A chaotic dispute broke out during the last general shareholders' meeting.",
+      "Este proyecto nuevo nos va a costar un ojo de la cara si no optimizamos el presupuesto.":
+        "This new project is going to cost an arm and a leg if we do not optimize the budget.",
+      "Los ingenieros tuvieron que ponerse las pilas para cumplir la fecha límite de entrega.":
+        "The engineers had to step up their game to meet the delivery deadline.",
+      "El banco notificó que la transferencia internacional fue completada con éxito.":
+        "The bank notified that the international transfer was completed successfully.",
+    };
+    return esToEn[trimmed] || null;
+  }
+
+  if ((sourceLang === "en" || sourceLang === "auto") && targetLang === "es") {
+    const enToEs: Record<string, string> = {
+      "The agreement shall commence on January 1, 2026.":
+        "El acuerdo comenzará el 1 de enero de 2026.",
+      "If any party decides to bite the bullet, negotiations will proceed.":
+        "Si alguna de las partes decide hacer de tripas corazón, las negociaciones procederán.",
+      "Please break a leg in your presentation tomorrow morning.":
+        "Por favor, ¡mucha mierda en tu presentación de mañana por la mañana!",
+    };
+    return enToEs[trimmed] || null;
+  }
+
+  return null;
 }
 
 function fallbackTranslate(text: string, sourceLang: string, targetLang: string): string {

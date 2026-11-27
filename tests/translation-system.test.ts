@@ -71,6 +71,19 @@ Las partes se someten voluntariamente a los tribunales de Madrid capital.`;
     assert.ok(results[0].alternatives.length >= 1, "Alternatives must be populated");
   });
 
+  test("Auto-detect source language translates Spanish to English without invalid language errors", async () => {
+    const drafts = [
+      { order: 1, sourceText: "Buenos días, ¿cómo estás hoy?" },
+    ];
+    const results = await translateAndScoreSegments(drafts, "auto", "en");
+    assert.strictEqual(results.length, 1);
+    assert.ok(
+      !results[0].targetText.includes("INVALID SOURCE LANGUAGE"),
+      "Must never leak MyMemory invalid source language error into translation"
+    );
+    assert.ok(results[0].targetText.length > 0);
+  });
+
   test("Document statistics correctly recompute upon verification", () => {
     const dummyDoc: DocumentItem = {
       id: "doc_test",

@@ -1,0 +1,15 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Traduccion",
+        "supportEmail": "mason.nicholas.young@gmail.com",
+        "authorizedRedirectUris": [
+          "https://traduccion-a4ff7.firebaseapp.com/__/auth/handler",
+          "http://localhost:3000"
+        ]
+      }
+    }
+  }
+}

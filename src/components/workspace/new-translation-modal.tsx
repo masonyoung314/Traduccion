@@ -140,7 +140,11 @@ export function NewTranslationModal({
       onClose();
     } catch (error) {
       console.error("Failed to translate:", error);
-      setErrorMessage("Translation failed. Please verify your input and try again.");
+      setErrorMessage(
+        error instanceof Error && error.message
+          ? error.message
+          : "Translation failed. Please verify your input and try again."
+      );
     } finally {
       setIsLoading(false);
       setLoadingStep("");
