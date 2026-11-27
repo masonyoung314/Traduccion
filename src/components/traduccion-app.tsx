@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Navbar } from "@/components/common/navbar";
-import { signOutUser, subscribeToAuthState } from "@/lib/firebase/auth-service";
+import { signOutUser, subscribeToAuthState, updateUserProfile } from "@/lib/firebase/auth-service";
 import { FileExplorer } from "@/components/workspace/file-explorer";
 import { DualPaneEditor } from "@/components/editor/dual-pane-editor";
 import { NewTranslationModal } from "@/components/workspace/new-translation-modal";
@@ -290,17 +290,20 @@ export default function TraduccionApp() {
         />
       )}
 
-      {/* Translator Settings & Profile Picture Modal */}
-      <SettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-        user={user}
-        onUpdateUser={(updated) => {
-          setUser(updated);
-          saveStoredUser(updated);
-        }}
-        onResetWorkspace={handleResetWorkspace}
-      />
+      {/* Translator Settings & Profile Picture Modal (Mounts fresh so state always reflects current user) */}
+      {isSettingsModalOpen && (
+        <SettingsModal
+          isOpen={isSettingsModalOpen}
+          onClose={() => setIsSettingsModalOpen(false)}
+          user={user}
+          onUpdateUser={(updated) => {
+            setUser(updated);
+            saveStoredUser(updated);
+            void updateUserProfile(updated);
+          }}
+          onResetWorkspace={handleResetWorkspace}
+        />
+      )}
 
       {/* Authentication & Account Switcher Modal (Mounts fresh with zero credential retention) */}
       {isAuthModalOpen && (

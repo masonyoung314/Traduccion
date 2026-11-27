@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { X, Key, Languages, RotateCcw, Check, Sparkles, Upload, Camera, ShieldCheck } from "lucide-react";
 import { UserProfile, AVAILABLE_ROLES } from "@/types";
 import { SUPPORTED_LANGUAGES } from "@/lib/constants/languages";
 import { AVATAR_PRESETS } from "@/lib/storage/workspace-store";
+import { readAndResizeAvatarFile } from "@/lib/utils";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ export function SettingsModal({
   const [userRole, setUserRole] = useState<UserProfile["role"]>(user.role);
   const [userAvatar, setUserAvatar] = useState(user.avatarUrl || AVATAR_PRESETS[0].url);
   const [customAvatarUrl, setCustomAvatarUrl] = useState("");
+  const settingsFileInputRef = useRef<HTMLInputElement>(null);
 
   // Firebase Config State
   const [fbApiKey, setFbApiKey] = useState(() => {
@@ -71,17 +73,16 @@ export function SettingsModal({
 
   if (!isOpen) return null;
 
-  // Handle local image file upload and convert to base64 Data URL
-  const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle local image file upload and convert to compact base64 Data URL
+  const handleAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setUserAvatar(event.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const resizedDataUrl = await readAndResizeAvatarFile(file);
+        setUserAvatar(resizedDataUrl);
+      } catch (err) {
+        console.error("Failed to process uploaded avatar:", err);
+      }
     }
   };
 
@@ -158,22 +159,37 @@ export function SettingsModal({
             </label>
 
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-              {/* Current Avatar with hover upload overlay */}
-              <div className="relative group shrink-0">
-                <img
-                  src={userAvatar}
-                  alt={userName}
-                  className="w-16 h-16 rounded-full object-cover border-2 border-indigo-500/60 shadow-lg"
-                />
-                <label
-                  htmlFor="settings-avatar-upload"
+              {/* Current Avatar with persistent badge + explicit Upload button */}
+              <div className="flex flex-col items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => settingsFileInputRef.current?.click()}
                   title="Upload new image from your computer"
-                  className="absolute inset-0 bg-black/60 rounded-full flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+                  className="relative group shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-zinc-900 cursor-pointer"
                 >
-                  <Upload className="w-4 h-4 text-white" />
-                  <span className="text-[9px] text-zinc-200 mt-0.5 font-medium">Upload</span>
-                </label>
+                  <img
+                    src={userAvatar}
+                    alt={userName}
+                    className="w-16 h-16 rounded-full object-cover border-2 border-indigo-500/60 shadow-lg"
+                  />
+                  <span className="absolute inset-0 bg-black/60 rounded-full flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Upload className="w-4 h-4 text-white" />
+                    <span className="text-[9px] text-zinc-200 mt-0.5 font-medium">Upload</span>
+                  </span>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-indigo-600 border-2 border-zinc-900 flex items-center justify-center shadow">
+                    <Upload className="w-3 h-3 text-white" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => settingsFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-zinc-100 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-indigo-400" />
+                  <span>Upload Photo</span>
+                </button>
                 <input
+                  ref={settingsFileInputRef}
                   id="settings-avatar-upload"
                   type="file"
                   accept="image/*"

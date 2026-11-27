@@ -9,7 +9,11 @@ import {
 } from "firebase/auth";
 import { getFirebaseInstance, isFirebaseConfigured } from "./config";
 import { UserProfile, UserRole } from "@/types";
-import { AVATAR_PRESETS } from "../storage/workspace-store";
+import {
+  AVATAR_PRESETS,
+  mergeUserProfileWithOverride,
+  saveStoredProfileOverride,
+} from "../storage/workspace-store";
 
 const LOCAL_ACCOUNTS_KEY = "traduccion_registered_accounts_v1";
 
@@ -122,14 +126,14 @@ function formatFirebaseError(code: string, message: string): string {
 }
 
 function mapFirebaseUserToProfile(user: FirebaseUser, role?: UserRole): UserProfile {
-  return {
+  return mergeUserProfileWithOverride({
     id: user.uid,
     name: user.displayName || user.email?.split("@")[0] || "Translator",
     email: user.email || "",
     role: role || "Hobbyist / Enthusiast",
     avatarUrl: user.photoURL || AVATAR_PRESETS[0].url,
     targetLanguages: ["en", "es"],
-  };
+  });
 }
 
 /**
@@ -173,8 +177,8 @@ export async function signIn(emailInput: string, passwordInput: string): Promise
     if (password !== requiredDemoPass) {
       throw new Error(`Incorrect password for demo user ${email}. (Demo password is: ${requiredDemoPass})`);
     }
-    // Return standard demo profile info
-    return {
+    // Return standard demo profile info merged with any saved profile customizations
+    return mergeUserProfileWithOverride({
       id: `demo_${normalizedEmail.split("@")[0]}`,
       name: normalizedEmail.split("@")[0].replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       email: normalizedEmail,
@@ -189,7 +193,7 @@ export async function signIn(emailInput: string, passwordInput: string): Promise
         : "Lead Translator",
       avatarUrl: AVATAR_PRESETS[0].url,
       targetLanguages: ["en", "es"],
-    };
+    });
   }
 
   // Check stored registered accounts
@@ -205,14 +209,14 @@ export async function signIn(emailInput: string, passwordInput: string): Promise
     throw new Error("Incorrect password. Please verify your credentials and try again.");
   }
 
-  return {
+  return mergeUserProfileWithOverride({
     id: found.id,
     name: found.name,
     email: found.email,
     role: found.role,
     avatarUrl: found.avatarUrl,
     targetLanguages: found.targetLanguages,
-  };
+  });
 }
 
 /**
@@ -252,11 +256,26 @@ export async function signUp(
   if (isConfigured && auth) {
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const chosenAvatar = avatarUrlInput || AVATAR_PRESETS[0].url;
+      // Firebase Auth photoURL has a length limit and cannot store base64 data URLs
+      const firebasePhotoUrl =
+        !chosenAvatar.startsWith("data:") && chosenAvatar.length <= 1024 ? chosenAvatar : undefined;
+
       await updateProfile(userCredential.user, {
         displayName: name,
-        photoURL: avatarUrlInput || AVATAR_PRESETS[0].url,
+        ...(firebasePhotoUrl ? { photoURL: firebasePhotoUrl } : {}),
       });
-      return mapFirebaseUserToProfile(userCredential.user, roleInput);
+
+      const profile: UserProfile = {
+        id: userCredential.user.uid,
+        name,
+        email: userCredential.user.email || email,
+        role: roleInput,
+        avatarUrl: chosenAvatar,
+        targetLanguages: targetLangsInput.length > 0 ? targetLangsInput : ["en", "es"],
+      };
+      saveStoredProfileOverride(profile);
+      return profile;
     } catch (err: unknown) {
       const fbErr = err as { code?: string; message?: string };
       throw new Error(formatFirebaseError(fbErr.code || "", fbErr.message || "Failed to create account."));
@@ -348,6 +367,30 @@ export function subscribeToAuthState(callback: (user: UserProfile | null) => voi
       callback(null);
     }
   });
+}
+
+/**
+ * Persists user profile changes locally (supporting base64 avatars) and syncs
+ * supported fields (displayName, short http(s) photoURL) to Firebase Auth.
+ */
+export async function updateUserProfile(profile: UserProfile): Promise<void> {
+  saveStoredProfileOverride(profile);
+
+  const { auth, isConfigured } = getFirebaseInstance();
+  if (isConfigured && auth?.currentUser && auth.currentUser.uid === profile.id) {
+    try {
+      const firebasePhotoUrl =
+        profile.avatarUrl && !profile.avatarUrl.startsWith("data:") && profile.avatarUrl.length <= 1024
+          ? profile.avatarUrl
+          : undefined;
+      await updateProfile(auth.currentUser, {
+        displayName: profile.name,
+        ...(firebasePhotoUrl ? { photoURL: firebasePhotoUrl } : {}),
+      });
+    } catch (err) {
+      console.warn("Failed to sync profile update to Firebase Auth:", err);
+    }
+  }
 }
 
 export { isFirebaseConfigured, DEMO_PASSWORDS };

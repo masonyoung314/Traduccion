@@ -389,10 +389,13 @@ export function FileExplorer({
                     </div>
                   </div>
 
-                  {/* Metrics: Confidence Score & Flags */}
-                  <div className="pt-3 border-t border-zinc-800/60 flex items-center justify-between text-xs">
-                    {/* Confidence Indicator */}
-                    <div className="flex items-center gap-1.5">
+                  {/* Metrics: Average Confidence & Verification / Flags */}
+                  <div className="pt-3 border-t border-zinc-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    {/* Average Confidence Indicator */}
+                    <div
+                      className="flex items-center gap-1.5"
+                      title="Average AI confidence across all segments"
+                    >
                       <span
                         className={`w-2 h-2 rounded-full ${
                           isHighConf
@@ -413,21 +416,33 @@ export function FileExplorer({
                       >
                         {confPercent}%
                       </span>
-                      <span className="text-[11px] text-zinc-400">confidence</span>
+                      <span className="text-[11px] text-zinc-400">avg confidence</span>
                     </div>
 
-                    {/* Flags badge */}
-                    {doc.flaggedSegments > 0 ? (
-                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-medium">
-                        <AlertCircle className="w-3 h-3" />
-                        <span>{doc.flaggedSegments} flags</span>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-medium">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Verified</span>
-                      </span>
-                    )}
+                    {/* Verification / Flags Badges */}
+                    <div className="flex items-center gap-1.5">
+                      {doc.flaggedSegments > 0 && (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-medium">
+                          <AlertCircle className="w-3 h-3" />
+                          <span>{doc.flaggedSegments} {doc.flaggedSegments === 1 ? "flag" : "flags"}</span>
+                        </span>
+                      )}
+
+                      {doc.totalSegments > 0 &&
+                      doc.verifiedSegments === doc.totalSegments &&
+                      doc.flaggedSegments === 0 ? (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-medium">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Verified</span>
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[10px] font-medium font-mono">
+                          <span>
+                            {doc.verifiedSegments}/{doc.totalSegments} verified
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

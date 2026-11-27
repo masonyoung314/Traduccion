@@ -35,7 +35,7 @@ describe("Traduccion — Authentication & Credential Verification System", () =>
 
   test("Sign In rejects incorrect passwords on demo accounts", async () => {
     const demoEmail = "elena.rostova@traduccion.studio";
-    
+
     // Attempt with incorrect password
     await assert.rejects(
       async () => {
@@ -130,5 +130,38 @@ describe("Traduccion — Authentication & Credential Verification System", () =>
     // In a non-browser environment or fresh account, unauthenticated users get 0 private documents
     const guestDocs = getStoredDocuments(null);
     assert.strictEqual(guestDocs.length, 0, "Unauthenticated / guest users must not receive private user documents");
+  });
+
+  test("Custom uploaded profile avatar persists across auth profile re-hydration", () => {
+    const {
+      saveStoredProfileOverride,
+      mergeUserProfileWithOverride,
+    } = require("../src/lib/storage/workspace-store");
+
+    const uid = "fb_uid_avatar_test";
+    const uploadedDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+
+    saveStoredProfileOverride({
+      id: uid,
+      name: "Custom Name",
+      email: "user@example.com",
+      role: "Senior Reviewer",
+      avatarUrl: uploadedDataUrl,
+      targetLanguages: ["en", "es"],
+    });
+
+    // Simulate Firebase onAuthStateChanged returning default photoURL/role on reload
+    const rehydrated = mergeUserProfileWithOverride({
+      id: uid,
+      name: "user",
+      email: "user@example.com",
+      role: "Hobbyist / Enthusiast",
+      avatarUrl: "https://example.com/default-avatar.jpg",
+      targetLanguages: ["en", "es"],
+    });
+
+    assert.strictEqual(rehydrated.avatarUrl, uploadedDataUrl);
+    assert.strictEqual(rehydrated.name, "Custom Name");
+    assert.strictEqual(rehydrated.role, "Senior Reviewer");
   });
 });

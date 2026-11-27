@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import {
   X,
   LogIn,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { UserProfile, AVAILABLE_ROLES } from "@/types";
 import { DEMO_USERS, AVATAR_PRESETS } from "@/lib/storage/workspace-store";
+import { readAndResizeAvatarFile } from "@/lib/utils";
 import { SUPPORTED_LANGUAGES } from "@/lib/constants/languages";
 import {
   signIn,
@@ -47,6 +48,7 @@ export function AuthModal({ isOpen, onClose, onLogin, initialTab = "quick" }: Au
   const [signUpRole, setSignUpRole] = useState<UserProfile["role"]>("Hobbyist / Enthusiast");
   const [signUpAvatar, setSignUpAvatar] = useState(AVATAR_PRESETS[0].url);
   const [signUpTargetLangs, setSignUpTargetLangs] = useState<string[]>(["en", "es"]);
+  const signUpFileInputRef = useRef<HTMLInputElement>(null);
 
   // Status & feedback state
   const [error, setError] = useState<string | null>(null);
@@ -76,17 +78,16 @@ export function AuthModal({ isOpen, onClose, onLogin, initialTab = "quick" }: Au
     setTab(newTab);
   };
 
-  // Handle local image file upload and convert to Data URL
-  const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle local image file upload and convert to compact Data URL
+  const handleAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setSignUpAvatar(event.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const resizedDataUrl = await readAndResizeAvatarFile(file);
+        setSignUpAvatar(resizedDataUrl);
+      } catch (err) {
+        console.error("Failed to process uploaded avatar:", err);
+      }
     }
   };
 
@@ -421,27 +422,53 @@ export function AuthModal({ isOpen, onClose, onLogin, initialTab = "quick" }: Au
         {tab === "signup" && (
           <form onSubmit={handleSignUpSubmit} className="py-3 space-y-3.5 overflow-y-auto">
             {/* Avatar Selection & Upload */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-zinc-300 block">
-                Profile Avatar
-              </label>
+            <div className="space-y-2 p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-zinc-300">
+                  Profile Picture
+                </label>
+                <span className="text-[11px] text-zinc-400">
+                  Upload your own or choose a preset
+                </span>
+              </div>
 
-              <div className="flex items-center gap-3">
-                {/* Active Avatar Preview */}
-                <div className="relative group shrink-0">
-                  <img
-                    src={signUpAvatar}
-                    alt="Selected Avatar"
-                    className="w-12 h-12 rounded-full object-cover border-2 border-indigo-500 shadow-md"
-                  />
-                  <label
-                    htmlFor="avatar-file-input"
-                    title="Upload image from computer"
-                    className="absolute inset-0 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                {/* Active Avatar Preview with Always-Visible Upload Badge + Button */}
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => signUpFileInputRef.current?.click()}
+                    title="Upload profile picture from your device"
+                    className="relative group shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-zinc-900 cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 text-white" />
-                  </label>
+                    <img
+                      src={signUpAvatar}
+                      alt="Selected Avatar"
+                      className="w-13 h-13 rounded-full object-cover border-2 border-indigo-500 shadow-md"
+                    />
+                    <span className="absolute inset-0 bg-black/55 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Upload className="w-4 h-4 text-white" />
+                    </span>
+                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-indigo-600 border-2 border-zinc-900 flex items-center justify-center shadow">
+                      <Upload className="w-2.5 h-2.5 text-white" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => signUpFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>
+                      {AVATAR_PRESETS.some((p) => p.url === signUpAvatar)
+                        ? "Upload Photo"
+                        : "Change Photo"}
+                    </span>
+                  </button>
+
                   <input
+                    ref={signUpFileInputRef}
                     id="avatar-file-input"
                     type="file"
                     accept="image/*"
@@ -451,8 +478,8 @@ export function AuthModal({ isOpen, onClose, onLogin, initialTab = "quick" }: Au
                 </div>
 
                 {/* Avatar Presets */}
-                <div className="flex-1 space-y-1">
-                  <span className="text-[10px] text-zinc-400 block">Or pick an avatar preset:</span>
+                <div className="flex-1 space-y-1 sm:pl-2 sm:border-l sm:border-zinc-800">
+                  <span className="text-[10px] text-zinc-400 block">Or pick a preset:</span>
                   <div className="flex items-center gap-2 overflow-x-auto pb-1">
                     {AVATAR_PRESETS.map((preset) => {
                       const isSelected = signUpAvatar === preset.url;
@@ -461,6 +488,7 @@ export function AuthModal({ isOpen, onClose, onLogin, initialTab = "quick" }: Au
                           key={preset.id}
                           type="button"
                           onClick={() => setSignUpAvatar(preset.url)}
+                          title={preset.label}
                           className={`relative w-7 h-7 rounded-full overflow-hidden shrink-0 border-2 transition-transform ${
                             isSelected ? "border-indigo-500 scale-110" : "border-transparent opacity-70 hover:opacity-100"
                           }`}

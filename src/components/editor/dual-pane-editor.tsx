@@ -17,6 +17,7 @@ import {
 import { DocumentItem, AlternativeTranslation } from "@/types";
 import { getLanguageName } from "@/lib/constants/languages";
 import { exportDocument } from "@/lib/exporters";
+import { recomputeDocumentStats } from "@/lib/storage/workspace-store";
 import confetti from "canvas-confetti";
 
 interface DualPaneEditorProps {
@@ -86,37 +87,27 @@ export function DualPaneEditor({
 
   // Toggle Human Verified checkmark
   const handleToggleVerified = (segId: string) => {
-    let nowAllVerified = false;
-
     const updatedSegments = doc.segments.map((s) => {
       if (s.id === segId) {
         const nextVerified = !s.isHumanVerified;
         return {
           ...s,
           isHumanVerified: nextVerified,
-          // When verified, we can soften flag requirement
-          isFlagged: nextVerified ? false : s.isFlagged,
+          // When verified, clear flag; when unverified, restore flag if low confidence or flagReason existed
+          isFlagged: nextVerified ? false : s.confidenceScore < 0.65 || Boolean(s.flagReason),
         };
       }
       return s;
     });
 
-    const verifiedCount = updatedSegments.filter((s) => s.isHumanVerified).length;
-    if (verifiedCount === updatedSegments.length && updatedSegments.length > 0) {
-      nowAllVerified = true;
-    }
-
-    const updatedDoc: DocumentItem = {
+    const updatedDoc = recomputeDocumentStats({
       ...doc,
       segments: updatedSegments,
-      verifiedSegments: verifiedCount,
-      flaggedSegments: updatedSegments.filter((s) => s.isFlagged && !s.isHumanVerified).length,
-      status: nowAllVerified ? "completed" : "translating",
-    };
+    });
 
     handleSaveDocChanges(updatedDoc);
 
-    if (nowAllVerified) {
+    if (updatedDoc.status === "completed") {
       confetti({
         particleCount: 80,
         spread: 70,
@@ -142,16 +133,12 @@ export function DualPaneEditor({
       return s;
     });
 
-    const verifiedCount = updatedSegments.filter((s) => s.isHumanVerified).length;
-    const flaggedCount = updatedSegments.filter((s) => s.isFlagged && !s.isHumanVerified).length;
-
-    handleSaveDocChanges({
+    const updatedDoc = recomputeDocumentStats({
       ...doc,
       segments: updatedSegments,
-      verifiedSegments: verifiedCount,
-      flaggedSegments: flaggedCount,
-      status: verifiedCount === updatedSegments.length ? "completed" : "translating",
     });
+
+    handleSaveDocChanges(updatedDoc);
   };
 
   // Reset to original AI translation
@@ -162,11 +149,17 @@ export function DualPaneEditor({
           ...s,
           targetText: s.originalAiText,
           isHumanVerified: false,
+          isFlagged: s.confidenceScore < 0.65 || Boolean(s.flagReason),
         };
       }
       return s;
     });
-    handleSaveDocChanges({ ...doc, segments: updatedSegments });
+    handleSaveDocChanges(
+      recomputeDocumentStats({
+        ...doc,
+        segments: updatedSegments,
+      })
+    );
   };
 
   // Jump to next flagged segment

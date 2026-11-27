@@ -335,7 +335,7 @@ export function getStoredFolders(userId?: string | null): FolderItem[] {
   }
 
   if (typeof window === "undefined") return INITIAL_FOLDERS;
-  
+
   // If no userId is specified (e.g. tests or legacy), use legacy key
   if (userId === undefined) {
     const raw = localStorage.getItem(LOCAL_STORAGE_FOLDERS_KEY);
@@ -354,7 +354,7 @@ export function getStoredFolders(userId?: string | null): FolderItem[] {
   const raw = localStorage.getItem(key);
   if (!raw) {
     // Elena Rostova (user_001) gets initial starter folders
-    const initial = userId === "user_001" 
+    const initial = userId === "user_001"
       ? INITIAL_FOLDERS.map((f) => ({ ...f, userId }))
       : [];
     localStorage.setItem(key, JSON.stringify(initial));
@@ -464,15 +464,73 @@ export function saveStoredDocuments(docs: DocumentItem[], userId?: string | null
   localStorage.setItem(getUserDocsStorageKey(userId), JSON.stringify(tagged));
 }
 
+const memoryProfileOverrides = new Map<string, Partial<UserProfile>>();
+
+export function getUserProfileOverrideKey(userId: string): string {
+  return `traduccion_profile_${userId}_v1`;
+}
+
+export function getStoredProfileOverride(userId: string): Partial<UserProfile> | null {
+  if (!userId) return null;
+  if (typeof window === "undefined") {
+    return memoryProfileOverrides.get(userId) || null;
+  }
+  try {
+    const raw = localStorage.getItem(getUserProfileOverrideKey(userId));
+    return raw ? (JSON.parse(raw) as Partial<UserProfile>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredProfileOverride(user: UserProfile): void {
+  if (!user.id) return;
+  const override: Partial<UserProfile> = {
+    name: user.name,
+    role: user.role,
+    avatarUrl: user.avatarUrl,
+    targetLanguages: user.targetLanguages,
+  };
+  if (typeof window === "undefined") {
+    memoryProfileOverrides.set(user.id, override);
+    return;
+  }
+  try {
+    localStorage.setItem(getUserProfileOverrideKey(user.id), JSON.stringify(override));
+  } catch (err) {
+    console.error("Failed to save profile override:", err);
+  }
+}
+
+export function mergeUserProfileWithOverride(base: UserProfile): UserProfile {
+  const override = getStoredProfileOverride(base.id);
+  if (!override) return base;
+  return {
+    ...base,
+    name: override.name || base.name,
+    role: override.role || base.role,
+    avatarUrl: override.avatarUrl || base.avatarUrl,
+    targetLanguages:
+      override.targetLanguages && override.targetLanguages.length > 0
+        ? override.targetLanguages
+        : base.targetLanguages,
+  };
+}
+
 export function getStoredUser(): UserProfile {
   if (typeof window === "undefined") return DEFAULT_USER;
   const raw = localStorage.getItem(LOCAL_STORAGE_USER_KEY);
   if (!raw) {
-    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(DEFAULT_USER));
+    try {
+      localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(DEFAULT_USER));
+    } catch {
+      // ignore storage quota errors
+    }
     return DEFAULT_USER;
   }
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw) as UserProfile;
+    return mergeUserProfileWithOverride(parsed);
   } catch {
     return DEFAULT_USER;
   }
@@ -480,7 +538,11 @@ export function getStoredUser(): UserProfile {
 
 export function saveStoredUser(user: UserProfile) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(user));
+  try {
+    localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(user));
+  } catch (err) {
+    console.error("Failed to save user profile:", err);
+  }
 }
 
 export function getStoredAuthStatus(): boolean {
